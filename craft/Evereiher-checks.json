@@ -1,0 +1,89 @@
+{
+  "craft": "Evereiher",
+  "part_count": 39,
+  "crew": 0,
+  "mass_t": 61.205,
+  "sea_level_launch_twr": 1.78,
+  "orbiter_dry_mass_t": 1.42,
+  "entry_probe_mass_t": 0.545,
+  "fairing": {
+    "profile_h_r_m": [
+      [
+        0,
+        0.75
+      ],
+      [
+        0.15,
+        1.2
+      ],
+      [
+        0.6,
+        1.2
+      ],
+      [
+        0.94,
+        1.0
+      ],
+      [
+        1.54,
+        0.7
+      ],
+      [
+        2.04,
+        0.45
+      ],
+      [
+        2.29,
+        0.2
+      ]
+    ],
+    "measured_in_game": false
+  },
+  "ideal_vacuum_delta_v_m_s": {
+    "parallel_booster_burn": 1057,
+    "remaining_core": 3142,
+    "orbiter_with_probe": 3757
+  },
+  "needed_m_s": {
+    "ejection": 1117,
+    "corrections": 100,
+    "capture_120_x_1000_km": 910,
+    "probe_release_lower_and_raise_periapsis": 150,
+    "reserve": 100,
+    "source": "Evereiher concept (transfer planner, worse of the first two windows) + own estimate"
+  },
+  "masses_t": {
+    "probe": {
+      "wet": 0.545,
+      "dry": 0.545,
+      "propellant": 0.0
+    },
+    "orbiter": {
+      "wet": 0.16000000000000003,
+      "dry": 0.16000000000000003,
+      "propellant": 0.0
+    },
+    "transfer": {
+      "wet": 5.260000000000001,
+      "dry": 1.2599999999999998,
+      "propellant": 4.0
+    },
+    "core": {
+      "wet": 39.540000000000006,
+      "dry": 7.539999999999999,
+      "propellant": 32.0
+    },
+    "booster": {
+      "wet": 15.699999999999998,
+      "dry": 3.1599999999999997,
+      "propellant": 12.54
+    }
+  },
+  "stages": {
+    "5": "Skipper + 2 Thumper: launch",
+    "4": "Separate boosters + ignite 4 Sepratrons",
+    "3": "Jettison payload fairing (above the atmosphere)",
+    "2": "Separate core + ignite the orbiter Terrier"
+  },
+  "validation": "Static checks by this script only; not yet loaded or flown in the game."
+}
