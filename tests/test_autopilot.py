@@ -339,3 +339,22 @@ class CorrectionRejectedTest(unittest.TestCase):
 
     def test_final_correction_has_its_own_checks(self):
         self.assertFalse(ap.correction_rejected(True, 5.0, 900.0, 880.0))
+
+
+class UplinkTest(unittest.TestCase):
+    def test_elevation_overhead_and_horizon(self):
+        site = (700_000.0, 0.0, 0.0)
+        self.assertAlmostEqual(ap.elevation_deg(site, (1_700_000.0, 0.0, 0.0)), 90.0)
+        self.assertAlmostEqual(ap.elevation_deg(site, (700_000.0, 0.0, 1_000_000.0)), 0.0, places=6)
+        self.assertLess(ap.elevation_deg(site, (-1_700_000.0, 0.0, 0.0)), 0)
+
+    def test_rotation_about_spin_axis(self):
+        p = ap.rotate_about_y((1.0, 2.0, 0.0), math.pi / 2)
+        self.assertAlmostEqual(p[0], 0.0)
+        self.assertAlmostEqual(p[1], 2.0)
+        self.assertAlmostEqual(p[2], -1.0)
+
+    def test_first_pass(self):
+        samples = [(0, -40), (30, -5), (60, 12), (90, 25), (120, 60)]
+        self.assertEqual(ap.first_pass(samples, 20), 90)
+        self.assertIsNone(ap.first_pass(samples[:3], 20))

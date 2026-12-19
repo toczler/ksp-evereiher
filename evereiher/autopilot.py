@@ -66,6 +66,7 @@ PROBE_ENTRY_PERIAPSIS = 40_000.0 # the stack's periapsis when the probe is relea
 LATE_FIX_FACTOR = 3.0       # a miss fixed later costs more than the same fix now
 EVE_MU, EVE_RADIUS, EVE_ATMOSPHERE = 8.1717302e12, 700_000.0, 90_000.0   # stock values, for the cost estimate
 TRANSFER_STAGE_DV = 3450.0  # usable orbiter delta-v (3,757 ideal with the probe, minus margin)
+UPLINK_ELEVATION = 20.0     # deg: orbiter above the probe's horizon for sending (send_probe_data)
 SPHERE_LEAD = 60.0          # s at 1x before a change of sphere of influence (cross_sphere)
 BURN_LEAD = 180.0           # real alignment time before ignition (small reaction wheel)
 MOON_PENALTY = 100.0       # m/s added to a course through a moon's sphere of influence
@@ -226,6 +227,32 @@ def chute_state_from_events(active_events):
 def chute_open(speed, chute_state):
     """The probe hangs on its parachute, or is down to parachute speed anyway."""
     return chute_state == "open" or speed < 40
+
+
+def elevation_deg(site, sat):
+    """Elevation of sat above the local horizon of site, both positions from the
+    body's centre (any frame, same one), in degrees."""
+    d = [b - a for a, b in zip(site, sat)]
+    dn = math.sqrt(sum(x * x for x in d))
+    sn = math.sqrt(sum(x * x for x in site))
+    return math.degrees(math.asin(max(-1.0, min(1.0, sum(a * b for a, b in zip(site, d)) / (sn * dn)))))
+
+
+def rotate_about_y(p, angle):
+    """p rotated by angle (radians) about the y axis (kRPC: a body's spin axis)."""
+    c, s = math.cos(angle), math.sin(angle)
+    return (c * p[0] + s * p[2], p[1], -s * p[0] + c * p[2])
+
+
+def first_pass(samples, min_elevation):
+    """samples: (ut, elevation_deg) in time order. The first ut where the
+    elevation reaches min_elevation, or None. 19.12.2026 (Evereiher flight 2e):
+    the orbiter was below the probe's horizon at touchdown, the data stayed on
+    the probe; the probe is woken up again for the next good pass."""
+    for ut, elevation in samples:
+        if elevation >= min_elevation:
+            return ut
+    return None
 
 
 def should_stop(goal, phase):
@@ -1464,6 +1491,61 @@ class Mission:
         orbiter = [x for x in self.sc.vessels if x.name == VESSEL]
         if len(orbiter) == 1:
             self.switch_to(orbiter[0])
+            if signal <= 0:
+                self.send_probe_data()
+
+    def send_probe_data(self, min_elevation=UPLINK_ELEVATION, horizon=2 * o.KERBIN_DAY):
+        """From the orbiter: predict the next pass with the orbiter at least
+        min_elevation above the probe, warp there with the ORBITER active (the
+        landed probe stays unloaded on rails; never warp it while it is
+        loaded), switch to the probe, send everything, switch back."""
+        probe = self.probe_vessel()
+        orbiter = [x for x in self.sc.vessels if x.name == VESSEL]
+        if self.v.name == PROBE_NAME and len(orbiter) == 1:
+            self.switch_to(orbiter[0])      # start from the orbiter, the probe gets unloaded
+        if probe is None or self.v.name != VESSEL:
+            raise FlightError("send_probe_data needs the orbiter active and the landed probe.")
+        body = self.v.orbit.body
+        rf = body.non_rotating_reference_frame
+        site0 = probe.position(rf)
+        # Sense of the spin from the landed probe's own velocity (omega x r).
+        vel = probe.velocity(rf)
+        sense = 1.0 if (site0[2] * vel[0] - site0[0] * vel[2]) >= 0 else -1.0
+        omega = sense * body.rotational_speed
+        now = self.sc.ut
+        orbit = self.v.orbit
+        samples = []
+        for k in range(int(horizon / 30)):
+            ut = now + 120 + 30 * k
+            site = rotate_about_y(site0, omega * (ut - now))
+            samples.append((ut, elevation_deg(site, orbit.position_at(ut, rf))))
+        best = first_pass(samples, min_elevation)
+        if best is None:
+            raise FlightError("No pass of the orbiter over the probe within two days.")
+        self.emit("uplink_plan", at=o.calendar(best), wait_s=best - now, min_elevation=min_elevation)
+        self.warp(best, body.name)
+        self.switch_to(probe)
+        signal = self.v.comms.signal_strength
+        self.emit("probe_link", can_communicate=self.v.comms.can_communicate, signal=signal)
+        sent = 0
+        if signal > 0:
+            for part in self.v.parts.all:
+                if part.experiment is not None and part.experiment.has_data:
+                    try:
+                        part.experiment.transmit()
+                        sent += 1
+                        self.emit("transmit", part=part.title)
+                    except Exception as exc:
+                        self.emit("transmit_failed", part=part.title, reason=str(exc).splitlines()[0])
+            time.sleep(30)          # transmission takes a few seconds per experiment
+        else:
+            self.emit("data_kept_on_probe", note="still no signal at the planned pass")
+        left = [p.title for p in self.v.parts.all if p.experiment is not None and p.experiment.has_data]
+        self.emit("uplink_done", sent=sent, data_left=left)
+        self.save("ProbeUplink")
+        orbiter = [x for x in self.sc.vessels if x.name == VESSEL]
+        if len(orbiter) == 1:
+            self.switch_to(orbiter[0])
 
     # -- control loop -------------------------------------------------------------
     def hibernate_in_warp(self):
@@ -1552,6 +1634,8 @@ def parse_args(argv=None):
                              "'Year 1, Day 235 03:00' (or UT seconds); refused when no "
                              "transfer is possible from then")
     parser.add_argument("--load-checkpoint", help="explicitly load this KSP save first")
+    parser.add_argument("--send-probe-data", action="store_true",
+                        help="mission done, data still on the probe: wait for the orbiter's next pass and send it")
     parser.add_argument("--address", default="127.0.0.1")
     parser.add_argument("--rpc-port", type=int, default=50000)
     parser.add_argument("--stream-port", type=int, default=50001)
@@ -1600,6 +1684,14 @@ def main(argv=None):
         with flight_lock(ROOT / "logs/evereiher-autopilot.lock"):
             if args.load_checkpoint:
                 conn.space_center.load(args.load_checkpoint)
+                # 19.12.2026: a checkpoint saved right after a burn can have the
+                # throttle open; the engine then burns while the scene settles.
+                for _ in range(40):
+                    try:
+                        conn.space_center.active_vessel.control.throttle = 0
+                        break
+                    except Exception:
+                        time.sleep(.25)
                 time.sleep(3)
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             (ROOT / "logs").mkdir(exist_ok=True)
@@ -1607,7 +1699,10 @@ def main(argv=None):
             mission.wait_for_window = not args.launch_now
             mission.launch_at = args.launch_at
             try:
-                mission.run(args.goal)
+                if args.send_probe_data:
+                    mission.send_probe_data()
+                else:
+                    mission.run(args.goal)
             finally:
                 mission.stop()
     finally:

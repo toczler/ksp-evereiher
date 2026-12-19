@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.1 (2026-12-19)
+
+- Probe data uplink: with no signal at touchdown the autopilot predicts the orbiter's next pass
+  (at least 20° above the probe's horizon), warps with the orbiter active, switches to the probe and
+  sends (`send_probe_data`, `--send-probe-data`). In the game: signal 0.75 at the next pass, both
+  experiments sent.
+- `--load-checkpoint` closes the throttle right after loading (a checkpoint saved after a burn can
+  have it open).
+
 ## v0.1 (2026-12-19)
 
 - First full flight in KSP: launch pad to Eve without manual input; capture 911 m/s into
